@@ -600,6 +600,9 @@ footer b{color:var(--gold2);}
       </div>
       <div id="orderFindResult"></div>
       <div class="cathead" style="margin-top:18px;">Pedidos pendientes</div>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;">
+        <input type="checkbox" id="autoPrintChk"> 🖨 Imprimir automático cuando llegue un pedido (solo en el Android con RawBT)
+      </label>
       <div class="pendlist" id="pendingList"></div>
     </div>
 
@@ -2126,7 +2129,7 @@ document.getElementById('printReceiptBtn').addEventListener('click', ()=>window.
 
 /* ===== Impresión directa ESC/POS (SNBC BTP-S80, 80 mm) vía app RawBT ===== */
 const TICKET_W = 48; /* caracteres por línea, 80 mm fuente A */
-function escNoAccent(s){ return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\x20-\x7e]/g,'?'); }
+function escNoAccent(s){ return String(s==null?'':s).replace(/[\u00b7\u2022\u2013\u2014\u2027\u2219]/g,'-').replace(/\u00d7/g,'x').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\x20-\x7e]/g,'?'); }
 function escMoney(n){ return '$'+(Number(n)||0).toFixed(2); }
 function escLR(l,r){ l=escNoAccent(l); r=escNoAccent(r); const sp=Math.max(1,TICKET_W-l.length-r.length); return l+' '.repeat(sp)+r+'\n'; }
 function escCenter(s){ s=escNoAccent(s); const p=Math.max(0,Math.floor((TICKET_W-s.length)/2)); return ' '.repeat(p)+s+'\n'; }
@@ -2262,6 +2265,25 @@ async function searchOrderByCode(){
 document.getElementById('orderFindBtn').addEventListener('click', searchOrderByCode);
 document.getElementById('orderCodeInput').addEventListener('keydown', e=>{ if(e.key==='Enter') searchOrderByCode(); });
 
+/* --- Impresión automática de pedidos nuevos --- */
+let autoPrintQueue = [], autoPrintBusy = false;
+function autoPrintOn(){ try{ return localStorage.getItem('melma_autoprint')==='1'; }catch(e){ return false; } }
+(function(){
+  const chk = document.getElementById('autoPrintChk'); if(!chk) return;
+  chk.checked = autoPrintOn();
+  chk.addEventListener('change', ()=>{ try{ localStorage.setItem('melma_autoprint', chk.checked?'1':'0'); }catch(e){} });
+})();
+function runAutoPrint(){
+  if(autoPrintBusy) return;
+  if(!autoPrintOn()){ autoPrintQueue = []; return; }
+  autoPrintBusy = true;
+  (function next(){
+    const code = autoPrintQueue.shift();
+    if(!code){ autoPrintBusy = false; return; }
+    if(ordersCache[code]) printDirect(code);
+    setTimeout(next, 3000);
+  })();
+}
 let unsubscribePending = null;
 let pendingOrderIdsSeen = null; // null = todavía no hemos visto la primera carga (no sonar en esa)
 function startPendingOrdersListener(){
@@ -2275,6 +2297,7 @@ function startPendingOrdersListener(){
       let hayNuevo = false;
       currentIds.forEach(id=>{ if(!pendingOrderIdsSeen.has(id)) hayNuevo = true; });
       if(hayNuevo) playNewOrderSound();
+      currentIds.forEach(id=>{ if(!pendingOrderIdsSeen.has(id)) autoPrintQueue.push(id); });
     }
     pendingOrderIdsSeen = currentIds;
     const rows = [];
@@ -2283,6 +2306,7 @@ function startPendingOrdersListener(){
     rows.sort((a,b)=>(a.o.createdAt?.toMillis?.()||0) - (b.o.createdAt?.toMillis?.()||0));
     pendWrap.innerHTML = rows.map(r=>orderRowHtml(r.code, r.o)).join('');
     wireConfirmButtons(pendWrap);
+    runAutoPrint();
   }, err=>{
     pendWrap.innerHTML = '<div class="noresult">No se pudo conectar con la base de datos de pedidos.</div>';
   });

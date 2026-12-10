@@ -588,6 +588,7 @@ footer b{color:var(--gold2);}
       <input id="promoName" type="text" placeholder="Nombre (ej. Combo Yaroa + Jugo)" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <input id="promoDesc" type="text" placeholder="Descripción (opcional)" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <input id="promoPrice" type="number" step="0.5" min="0" placeholder="Precio" style="width:100%;margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
+      <input id="promoVariants" type="text" placeholder="Opciones que elige el cliente, separadas por coma (ej. Hamburguesa de pollo, Hamburguesa de res) — opcional" style="width:100%;margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <div class="photorow"><img class="preview" id="promoPhotoPreview" alt=""><input id="promoPhoto" type="file" accept="image/*"></div>
       <button class="btn" id="addPromoBtn">Agregar combo</button>
       <div class="saved" id="promoSaved">Combo guardado ✓</div>
@@ -1180,7 +1181,7 @@ document.getElementById('confirmItemOptions').addEventListener('click', ()=>{
 function itemById(id){
   if(typeof id==='string' && id.indexOf('promo_')===0){
     const p = loadPromos().find(x=>x.id===id);
-    return p ? {id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo} : null;
+    return p ? {id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], checks:[]} : null;
   }
   return currentMenuFlat().find(it=>it.id===id) || null;
 }
@@ -1257,7 +1258,7 @@ function renderMenu(){
   if(promos.length){
     const psec = document.createElement('section');
     psec.className='menusection promosection'; psec.id='cat-promos';
-    let promoRows = promos.map(p=>itemRowHtml({id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo})).join('');
+    let promoRows = promos.map(p=>itemRowHtml({id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], checks:[]})).join('');
     psec.innerHTML = `<h2>🔥 Combos y Promociones</h2><div class="rows promorows">${promoRows}</div>`;
     main.appendChild(psec);
     const promoChip = document.createElement('button');
@@ -2126,7 +2127,7 @@ document.getElementById('printReceiptBtn').addEventListener('click', ()=>window.
 
 /* ===== Impresión directa ESC/POS (SNBC BTP-S80, 80 mm) vía app RawBT ===== */
 const TICKET_W = 48; /* caracteres por línea, 80 mm fuente A */
-function escNoAccent(s){ return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\x20-\x7e]/g,'?'); }
+function escNoAccent(s){ return String(s==null?'':s).replace(/[\u00b7\u2022\u2013\u2014\u2027\u2219]/g,'-').replace(/\u00d7/g,'x').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\x20-\x7e]/g,'?'); }
 function escMoney(n){ return '$'+(Number(n)||0).toFixed(2); }
 function escLR(l,r){ l=escNoAccent(l); r=escNoAccent(r); const sp=Math.max(1,TICKET_W-l.length-r.length); return l+' '.repeat(sp)+r+'\n'; }
 function escCenter(s){ s=escNoAccent(s); const p=Math.max(0,Math.floor((TICKET_W-s.length)/2)); return ' '.repeat(p)+s+'\n'; }
@@ -2587,7 +2588,9 @@ function promoRowHtml(p){
       <b>${fmt(p.price)}</b>
     </div>
     ${p.desc?`<div style="color:var(--muted);font-size:12.5px;margin:4px 0 8px;">${p.desc}</div>`:''}
+    <div style="margin:6px 0;"><input type="text" class="promoVarInput" data-id="${p.id}" value="${(p.variants||[]).join(', ').replace(/"/g,'&quot;')}" placeholder="Opciones (ej. Pollo, Res)" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-size:13px;"></div>
     <div style="display:flex;gap:8px;margin-top:6px;">
+      <button class="btn secondary" data-save-promovar="${p.id}" style="padding:7px;font-size:12.5px;">Guardar opciones</button>
       <button class="btn secondary" data-toggle-promo="${p.id}" style="padding:7px;font-size:12.5px;">${p.active!==false?'Ocultar':'Activar'}</button>
       <button class="btn danger" data-del-promo="${p.id}" style="padding:7px;font-size:12.5px;">Eliminar</button>
     </div>
@@ -2608,6 +2611,20 @@ function renderAdminPromos(){
         catch(e){ alert('No se pudo actualizar, revisa la conexión.'); }
       } else {
         p.active = nowActive; savePromosCache(list); renderAdminPromos(); renderMenu();
+      }
+    });
+  });
+  wrap.querySelectorAll('[data-save-promovar]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const id = btn.dataset.savePromovar;
+      const inp = wrap.querySelector('.promoVarInput[data-id="'+id+'"]');
+      const variants = inp ? inp.value.split(',').map(x=>x.trim()).filter(Boolean) : [];
+      if(PROMOS_COL){
+        try{ await PROMOS_COL.doc(id).update({variants}); btn.textContent='Guardado ✓'; setTimeout(()=>btn.textContent='Guardar opciones',1500); }
+        catch(e){ alert('No se pudo guardar, revisa la conexión.'); }
+      } else {
+        const list = loadPromos(); const p = list.find(x=>x.id===id);
+        if(p){ p.variants = variants; savePromosCache(list); renderMenu(); }
       }
     });
   });
@@ -2632,7 +2649,7 @@ document.getElementById('addPromoBtn').addEventListener('click', async ()=>{
   btn.disabled = true; btn.textContent = 'Agregando...';
   const photo = await readPhotoCompressed(document.getElementById('promoPhoto'), 640);
   const id = 'promo_' + Date.now();
-  const promo = {name, desc, price, active:true, photo: photo||null};
+  const promo = {name, desc, price, active:true, photo: photo||null, variants: (document.getElementById('promoVariants').value||'').split(',').map(x=>x.trim()).filter(Boolean)};
   try{
     if(PROMOS_COL){
       await PROMOS_COL.doc(id).set(promo);
@@ -2646,6 +2663,7 @@ document.getElementById('addPromoBtn').addEventListener('click', async ()=>{
   document.getElementById('promoName').value='';
   document.getElementById('promoDesc').value='';
   document.getElementById('promoPrice').value='';
+  document.getElementById('promoVariants').value='';
   document.getElementById('promoPhoto').value='';
   document.getElementById('promoPhotoPreview').style.display='none';
   btn.disabled = false; btn.textContent = 'Agregar combo';

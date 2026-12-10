@@ -589,6 +589,7 @@ footer b{color:var(--gold2);}
       <input id="promoDesc" type="text" placeholder="Descripción (opcional)" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <input id="promoPrice" type="number" step="0.5" min="0" placeholder="Precio" style="width:100%;margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <input id="promoVariants" type="text" placeholder="Opciones que elige el cliente, separadas por coma (ej. Hamburguesa de pollo, Hamburguesa de res) — opcional" style="width:100%;margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
+      <input id="promoPicks" type="number" min="1" max="4" step="1" placeholder="Cuántas piezas escoge el cliente (ej. 2 para 2x$25). Vacío = 1" style="width:100%;margin-bottom:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
       <div class="photorow"><img class="preview" id="promoPhotoPreview" alt=""><input id="promoPhoto" type="file" accept="image/*"></div>
       <button class="btn" id="addPromoBtn">Agregar combo</button>
       <div class="saved" id="promoSaved">Combo guardado ✓</div>
@@ -1121,7 +1122,15 @@ let optionsModalItemId = null;
 let optionsModalMode = 'add'; // 'add' = va a sumar 1 al carrito al confirmar; 'edit' = solo actualiza la selección ya en el carrito
 function optionGroupsHtml(it){
   let html = '';
-  if(it.variants && it.variants.length){
+  if(it.variants && it.variants.length && it.picks>1){
+    const saved = (cartVariant[it.id]||'').split(' + ');
+    for(let i=1;i<=it.picks;i++){
+      const cur = (saved[i-1] && it.variants.indexOf(saved[i-1])!==-1) ? saved[i-1] : it.variants[0];
+      html += `<div class="optgroup"><div class="grouptitle">Elige la pieza ${i} de ${it.picks}</div>` +
+        it.variants.map(v=>`<label class="optrow"><input type="radio" name="modalVariant_${i}" value="${v}" ${cur===v?'checked':''}> ${v}</label>`).join('') +
+        `</div>`;
+    }
+  } else if(it.variants && it.variants.length){
     const current = (cartVariant[it.id] && it.variants.indexOf(cartVariant[it.id])!==-1) ? cartVariant[it.id] : it.variants[0];
     html += `<div class="optgroup"><div class="grouptitle">Elige tu base</div>` +
       it.variants.map(v=>`<label class="optrow"><input type="radio" name="modalVariant" value="${v}" ${current===v?'checked':''}> ${v}</label>`).join('') +
@@ -1166,6 +1175,11 @@ document.getElementById('confirmItemOptions').addEventListener('click', ()=>{
   const body = document.getElementById('itemOptionsBody');
   const variantRadio = body.querySelector('input[name="modalVariant"]:checked');
   if(variantRadio) cartVariant[id] = variantRadio.value;
+  if(it && it.picks>1){
+    const vals = [];
+    for(let i=1;i<=it.picks;i++){ const r = body.querySelector('input[name="modalVariant_'+i+'"]:checked'); if(r) vals.push(r.value); }
+    if(vals.length) cartVariant[id] = vals.join(' + ');
+  }
   if(it && it.checks && it.checks.length){
     if(!cartChecks[id]) cartChecks[id] = {};
     body.querySelectorAll('.modalCheck').forEach(box=>{
@@ -1181,7 +1195,7 @@ document.getElementById('confirmItemOptions').addEventListener('click', ()=>{
 function itemById(id){
   if(typeof id==='string' && id.indexOf('promo_')===0){
     const p = loadPromos().find(x=>x.id===id);
-    return p ? {id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], checks:[]} : null;
+    return p ? {id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], picks:p.picks||1, checks:[]} : null;
   }
   return currentMenuFlat().find(it=>it.id===id) || null;
 }
@@ -1258,7 +1272,7 @@ function renderMenu(){
   if(promos.length){
     const psec = document.createElement('section');
     psec.className='menusection promosection'; psec.id='cat-promos';
-    let promoRows = promos.map(p=>itemRowHtml({id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], checks:[]})).join('');
+    let promoRows = promos.map(p=>itemRowHtml({id:p.id, n:p.name, sub:p.desc, p:p.price, photo:p.photo, variants:p.variants||[], picks:p.picks||1, checks:[]})).join('');
     psec.innerHTML = `<h2>🔥 Combos y Promociones</h2><div class="rows promorows">${promoRows}</div>`;
     main.appendChild(psec);
     const promoChip = document.createElement('button');
@@ -2589,6 +2603,7 @@ function promoRowHtml(p){
     </div>
     ${p.desc?`<div style="color:var(--muted);font-size:12.5px;margin:4px 0 8px;">${p.desc}</div>`:''}
     <div style="margin:6px 0;"><input type="text" class="promoVarInput" data-id="${p.id}" value="${(p.variants||[]).join(', ').replace(/"/g,'&quot;')}" placeholder="Opciones (ej. Pollo, Res)" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-size:13px;"></div>
+    <div style="margin:6px 0;"><input type="number" min="1" max="4" step="1" class="promoPicksInput" data-id="${p.id}" value="${p.picks||1}" placeholder="Piezas a escoger" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--text);font-size:13px;"><div style="color:var(--muted);font-size:11.5px;margin-top:3px;">Piezas que escoge el cliente (2 = elige dos)</div></div>
     <div style="display:flex;gap:8px;margin-top:6px;">
       <button class="btn secondary" data-save-promovar="${p.id}" style="padding:7px;font-size:12.5px;">Guardar opciones</button>
       <button class="btn secondary" data-toggle-promo="${p.id}" style="padding:7px;font-size:12.5px;">${p.active!==false?'Ocultar':'Activar'}</button>
@@ -2619,12 +2634,14 @@ function renderAdminPromos(){
       const id = btn.dataset.savePromovar;
       const inp = wrap.querySelector('.promoVarInput[data-id="'+id+'"]');
       const variants = inp ? inp.value.split(',').map(x=>x.trim()).filter(Boolean) : [];
+      const pinp = wrap.querySelector('.promoPicksInput[data-id="'+id+'"]');
+      const picks = Math.max(1, Math.min(4, parseInt(pinp && pinp.value)||1));
       if(PROMOS_COL){
-        try{ await PROMOS_COL.doc(id).update({variants}); btn.textContent='Guardado ✓'; setTimeout(()=>btn.textContent='Guardar opciones',1500); }
+        try{ await PROMOS_COL.doc(id).update({variants, picks}); btn.textContent='Guardado ✓'; setTimeout(()=>btn.textContent='Guardar opciones',1500); }
         catch(e){ alert('No se pudo guardar, revisa la conexión.'); }
       } else {
         const list = loadPromos(); const p = list.find(x=>x.id===id);
-        if(p){ p.variants = variants; savePromosCache(list); renderMenu(); }
+        if(p){ p.variants = variants; p.picks = picks; savePromosCache(list); renderMenu(); }
       }
     });
   });
@@ -2649,7 +2666,7 @@ document.getElementById('addPromoBtn').addEventListener('click', async ()=>{
   btn.disabled = true; btn.textContent = 'Agregando...';
   const photo = await readPhotoCompressed(document.getElementById('promoPhoto'), 640);
   const id = 'promo_' + Date.now();
-  const promo = {name, desc, price, active:true, photo: photo||null, variants: (document.getElementById('promoVariants').value||'').split(',').map(x=>x.trim()).filter(Boolean)};
+  const promo = {name, desc, price, active:true, photo: photo||null, variants: (document.getElementById('promoVariants').value||'').split(',').map(x=>x.trim()).filter(Boolean), picks: Math.max(1, Math.min(4, parseInt(document.getElementById('promoPicks').value)||1))};
   try{
     if(PROMOS_COL){
       await PROMOS_COL.doc(id).set(promo);
@@ -2664,6 +2681,7 @@ document.getElementById('addPromoBtn').addEventListener('click', async ()=>{
   document.getElementById('promoDesc').value='';
   document.getElementById('promoPrice').value='';
   document.getElementById('promoVariants').value='';
+  document.getElementById('promoPicks').value='';
   document.getElementById('promoPhoto').value='';
   document.getElementById('promoPhotoPreview').style.display='none';
   btn.disabled = false; btn.textContent = 'Agregar combo';

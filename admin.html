@@ -439,6 +439,7 @@ footer b{color:var(--gold2);}
     <h3>Tu carrito</h3>
     <p class="sub">Revisa tu pedido antes de confirmar</p>
     <div id="cartItems"></div>
+    <div class="carttotal" id="cartFeeRow" style="display:none;"><div>Envío (delivery)</div><div id="cartFee">$0</div></div>
     <div class="carttotal"><div>Total</div><div id="cartTotal">$0</div></div>
 
     <div class="ordertype" id="orderTypeWrap">
@@ -449,7 +450,9 @@ footer b{color:var(--gold2);}
       </div>
       <div id="deliveryFields" style="display:none;margin-top:10px;">
         <input id="deliveryName" type="text" placeholder="Tu nombre" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
-        <input id="deliveryAddress" type="text" placeholder="Dirección de entrega" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
+        <input id="deliveryAddress" type="text" placeholder="Dirección de entrega (calle, ciudad y código postal)" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
+        <div id="deliveryFeeBox" style="font-size:13px;color:var(--muted);margin:0 0 6px;">Escribe tu dirección completa (calle, ciudad y código postal) para calcular el envío.</div>
+        <div style="font-size:11.5px;color:var(--muted);margin:0 0 10px;">Envío por distancia: menos de 1 milla gratis · 1 milla $5 · 2 millas $10 · 3 millas $15 · 4 o más millas $20</div>
         <input id="deliveryPhone" type="tel" placeholder="Tu número de WhatsApp (ej. 3471234567)" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);color:var(--text);font-size:14px;">
         <button type="button" class="btn secondary" id="cancelDeliveryBtn" style="width:auto;padding:8px 14px;font-size:12.5px;">Cancelar delivery</button>
       </div>
@@ -1395,6 +1398,8 @@ async function createOrder(items, total, orderMeta){
     orderDoc.name = orderMeta.name||'';
     orderDoc.address = orderMeta.address||'';
     orderDoc.phone = orderMeta.phone||'';
+    orderDoc.deliveryFee = orderMeta.deliveryFee||0;
+    orderDoc.miles = orderMeta.miles||0;
     orderDoc.deliveryStatus = 'en_espera';
   }
   await PEDIDOS.doc(code).set(orderDoc);
@@ -1446,7 +1451,8 @@ function renderCartPanel(){
       });
     });
   }
-  document.getElementById('cartTotal').textContent = fmt(cartTotal());
+  document.getElementById('cartTotal').textContent = fmt(cartTotal() + (typeof feeNow==='function' ? feeNow() : 0));
+  if(typeof refreshFeeUI==='function') refreshFeeUI();
 }
 
 let currentOrderCode = null;
@@ -1464,6 +1470,95 @@ document.getElementById('typeDeliveryBtn').addEventListener('click', ()=>{ selec
 document.getElementById('cancelDeliveryBtn').addEventListener('click', ()=>{ selectedOrderType='pickup'; paintOrderTypeButtons(); });
 paintOrderTypeButtons();
 
+
+/* ================= ENVIO POR DISTANCIA (delivery) =================
+   Menos de 1 milla: gratis. 1 milla: $5, 2: $10, 3: $15, 4 o mas: $20.
+   La distancia se calcula en carro desde el camion hasta la direccion del
+   cliente (OpenStreetMap/OSRM). Si falla el servicio de rutas, se usa linea
+   recta x 1.25. */
+var TRUCK_ADDRESS = '160 W Fordham Rd, Bronx, NY 10468';
+var truckCoord = null, deliveryQuote = null, quoteSeq = 0, quoteTimer = null;
+function feeForMiles(m){ return m < 1 ? 0 : Math.min(20, 5*Math.floor(m)); }
+function feeNow(){
+  if(typeof selectedOrderType==='undefined' || selectedOrderType!=='delivery') return 0;
+  const inp = document.getElementById('deliveryAddress');
+  return (deliveryQuote && inp && deliveryQuote.q===inp.value.trim()) ? deliveryQuote.fee : 0;
+}
+async function geocodeAddr(q){
+  const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&viewbox=-74.6,41.2,-73.4,40.3&q=' + encodeURIComponent(q);
+  const r = await fetch(url, {headers:{'Accept':'application/json'}});
+  if(!r.ok) throw new Error('geo');
+  const a = await r.json();
+  return a && a[0] ? {lat:parseFloat(a[0].lat), lon:parseFloat(a[0].lon), name:a[0].display_name} : null;
+}
+async function getTruck(){
+  if(truckCoord) return truckCoord;
+  try{ const c = JSON.parse(localStorage.getItem('melma_truck_coord')||'null'); if(c && c.lat){ truckCoord=c; return c; } }catch(e){}
+  const g = await geocodeAddr(TRUCK_ADDRESS);
+  if(!g) throw new Error('truck');
+  truckCoord = g;
+  try{ localStorage.setItem('melma_truck_coord', JSON.stringify(g)); }catch(e){}
+  return g;
+}
+function haversineMiles(a,b){
+  const R=3958.8, rad=x=>x*Math.PI/180, dLat=rad(b.lat-a.lat), dLon=rad(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+async function drivingMiles(a,b){
+  try{
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`);
+    const d = await r.json();
+    if(d && d.routes && d.routes[0]) return d.routes[0].distance/1609.344;
+  }catch(e){}
+  return haversineMiles(a,b)*1.25;
+}
+function setFeeBox(html, ok){
+  const box = document.getElementById('deliveryFeeBox'); if(!box) return;
+  box.innerHTML = html; box.style.color = ok===false ? '#ff8a80' : (ok ? 'var(--gold2)' : 'var(--muted)');
+}
+function refreshFeeUI(){
+  const fee = feeNow();
+  const row = document.getElementById('cartFeeRow');
+  if(row){
+    row.style.display = (selectedOrderType==='delivery' && deliveryQuote && fee>=0 && feeNow()===fee && deliveryQuote.q===document.getElementById('deliveryAddress').value.trim()) ? 'flex' : 'none';
+    const cf = document.getElementById('cartFee'); if(cf) cf.textContent = fee>0 ? fmt(fee) : 'GRATIS';
+  }
+  const t = document.getElementById('cartTotal'); if(t) t.textContent = fmt(cartTotal()+fee);
+}
+async function calcDeliveryQuote(){
+  const inp = document.getElementById('deliveryAddress'); if(!inp) return;
+  const q = inp.value.trim();
+  if(q.length < 6){ deliveryQuote = null; setFeeBox('Escribe tu dirección completa (calle, ciudad y código postal) para calcular el envío.'); refreshFeeUI(); return; }
+  const seq = ++quoteSeq;
+  setFeeBox('Calculando el envío…');
+  try{
+    const truck = await getTruck();
+    const dest = await geocodeAddr(q);
+    if(seq!==quoteSeq) return;
+    if(!dest){ deliveryQuote = null; setFeeBox('No pudimos ubicar esa dirección. Agrega la ciudad y el código postal.', false); }
+    else {
+      const miles = await drivingMiles(truck, dest);
+      if(seq!==quoteSeq) return;
+      const fee = feeForMiles(miles);
+      deliveryQuote = {q, miles, fee, found: dest.name};
+      setFeeBox(`📍 ${dest.name.split(',').slice(0,3).join(',')}<br>Distancia: <b>${miles.toFixed(2)} millas</b> · Delivery: <b>${fee>0 ? fmt(fee) : 'GRATIS'}</b>`, true);
+    }
+  }catch(e){
+    if(seq!==quoteSeq) return;
+    deliveryQuote = null; setFeeBox('No pudimos calcular el envío. Revisa tu conexión e intenta de nuevo.', false);
+  }
+  refreshFeeUI();
+}
+(function(){
+  const inp = document.getElementById('deliveryAddress');
+  if(inp) inp.addEventListener('input', ()=>{ clearTimeout(quoteTimer); deliveryQuote = null; refreshFeeUI(); quoteTimer = setTimeout(calcDeliveryQuote, 900); });
+  ['typePickupBtn','typeDeliveryBtn','cancelDeliveryBtn'].forEach(id=>{
+    const b = document.getElementById(id);
+    if(b) b.addEventListener('click', ()=>{ if(selectedOrderType==='delivery' && inp && inp.value.trim().length>=6 && !feeNow() && !(deliveryQuote && deliveryQuote.q===inp.value.trim())) calcDeliveryQuote(); refreshFeeUI(); });
+  });
+})();
+
 document.getElementById('confirmOrder').addEventListener('click', async ()=>{
   if(!isOpen){ alert(tr('Lo sentimos, en este momento estamos cerrados. Intenta más tarde.')); return; }
   const ids = Object.keys(cart);
@@ -1479,9 +1574,21 @@ document.getElementById('confirmOrder').addEventListener('click', async ()=>{
     }
   }
   const items = ids.map(id=>{ const it=itemById(id); const nm = it.n + orderSuffix(it); return {id, n:nm, qty:cart[id], price:effectivePrice(it)}; });
-  const total = cartTotal();
   const btn = document.getElementById('confirmOrder');
-  btn.disabled = true; btn.textContent = 'Enviando pedido...';
+  btn.disabled = true; btn.textContent = 'Calculando envío...';
+  if(selectedOrderType==='delivery'){
+    if(!(deliveryQuote && deliveryQuote.q===orderMeta.address)) await calcDeliveryQuote();
+    if(!(deliveryQuote && deliveryQuote.q===orderMeta.address)){
+      btn.disabled = false; btn.textContent = 'Confirmar pedido';
+      alert('No pudimos calcular el envío para esa dirección. Escribe la calle, la ciudad y el código postal.');
+      return;
+    }
+    orderMeta.deliveryFee = deliveryQuote.fee;
+    orderMeta.miles = Math.round(deliveryQuote.miles*100)/100;
+    items.push({id:'delivery_fee', n:'Delivery ('+orderMeta.miles.toFixed(2)+' mi)', qty:1, price:deliveryQuote.fee});
+  }
+  const total = items.reduce((a,it)=>a+it.price*it.qty, 0);
+  btn.textContent = 'Enviando pedido...';
   try{
     const code = await createOrder(items, total, orderMeta);
     currentOrderCode = code;
